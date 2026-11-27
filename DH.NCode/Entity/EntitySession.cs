@@ -254,9 +254,10 @@ public class EntitySession<TEntity> : DisposeBase, IEntitySession where TEntity 
         // 表名改变时，一定要检查架构，创建新表
         if (table.TableName != TableName)
         {
-            // 表名去掉前缀
+            // 表名去掉前缀。分表名可能带库名/架构名前缀，如 dbo.Log_202611
             var name = TableName;
-            if (name.Contains(".")) name = name.Substring(".");
+            var p = name.IndexOf('.');
+            if (p > 0) name = name.Substring(p + 1);
 
             table.TableName = name;
         }

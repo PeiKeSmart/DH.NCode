@@ -856,31 +856,51 @@ public partial class DAL
         }
     }
 
-    private void FixIndexName(IDataTable table)
+    private void FixIndexName(IDataTable table) => FixIndexName(Db, table);
+
+    /// <summary>修正索引名。索引名必需包含实际表名，否则同一实体的多张分表会使用相同索引名而创建失败</summary>
+    /// <param name="db">数据库</param>
+    /// <param name="table">数据表</param>
+    internal static void FixIndexName(IDatabase db, IDataTable table)
     {
-        // 修改一下索引名，否则，可能因为同一个表里面不同的索引冲突
-        if (table.Indexes != null)
+        if (table.Indexes == null) return;
+
+        // PostgreSQL 系（含 VastBase/HighGo/KingBase）的索引名在架构（Schema）内唯一，
+        // 同一实体的多张分表如果沿用基表的索引名，第二张分表创建索引时必然重名冲突；
+        // 分表表名与实体基表名不同，因此必须按实际表名重新生成索引名
+        var schemaScoped = IsSchemaScopedIndexName(db.Type);
+        var tableName = db.FormatName(table, false);
+        var pf = db.TablePrefix;
+        foreach (var di in table.Indexes)
         {
-            var pf = Db.TablePrefix;
-            foreach (var di in table.Indexes)
+            if (!di.Name.IsNullOrEmpty() && pf.IsNullOrEmpty())
             {
-                if (!di.Name.IsNullOrEmpty() && pf.IsNullOrEmpty()) continue;
+                // 索引名在表范围内唯一的数据库（MySQL/SqlServer 等），保持实体或数据库既有索引名不变
+                if (!schemaScoped) continue;
 
-                var sb = Pool.StringBuilder.Get();
-                sb.AppendFormat("IX_{0}", Db.FormatName(table, false));
-                foreach (var item in di.Columns)
-                {
-                    // mysql索引名不能超过64个字符
-                    if (sb.Length + item.Length + 1 > 64) break;
-
-                    sb.Append('_');
-                    sb.Append(item);
-                }
-
-                di.Name = sb.Return(true);
+                // 索引名已包含实际表名时无需重算，避免破坏基表既有索引命名
+                if (!tableName.IsNullOrEmpty() && di.Name.Contains(tableName, StringComparison.OrdinalIgnoreCase)) continue;
             }
+
+            var sb = Pool.StringBuilder.Get();
+            sb.AppendFormat("IX_{0}", tableName);
+            foreach (var item in di.Columns)
+            {
+                // mysql索引名不能超过64个字符
+                if (sb.Length + item.Length + 1 > 64) break;
+
+                sb.Append('_');
+                sb.Append(item);
+            }
+
+            di.Name = sb.Return(true);
         }
     }
+
+    /// <summary>索引名是否在数据库架构（Schema）范围内唯一。PostgreSQL 系数据库的索引名在架构内唯一，分表时必须把表名编入索引名</summary>
+    /// <param name="type">数据库类型</param>
+    /// <returns></returns>
+    internal static Boolean IsSchemaScopedIndexName(DatabaseType type) => type is DatabaseType.PostgreSQL or DatabaseType.VastBase or DatabaseType.HighGo or DatabaseType.KingBase;
 
     /// <summary>获取建表语句</summary>
     /// <param name="tables"></param>
